@@ -192,7 +192,8 @@ public sealed class FileDownloader : IDisposable
             ? ByteFormat.Format((long)(Interlocked.Read(ref _bytesDone) / elapsed.TotalSeconds)) + "/s"
             : "—";
 
-        return $"{Volatile.Read(ref _filesDone)}/{totalFiles} | {speed} | {_lastFile ?? string.Empty}";
+        // File count and speed in gold (#FFD700); the file name stays plain.
+        return $"{AnsiConsole.Gold}{Volatile.Read(ref _filesDone)}/{totalFiles} | {speed}{AnsiConsole.Reset} | {_lastFile ?? string.Empty}";
     }
 
     private string BuildFileUrl(string relUnixPath) =>

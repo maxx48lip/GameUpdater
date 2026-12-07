@@ -16,6 +16,11 @@ public static class AnsiConsole
     private const int BarWidth = 20;
     private const double MinRenderIntervalMs = 100.0; // max 10 updates per second
 
+    // Truecolor palette for the progress line: #FFD700 gold, #DB7093 bar fill.
+    public const string Gold = "\x1b[38;2;255;215;0m";
+    private const string BarFill = "\x1b[38;2;219;112;147m";
+    public const string Reset = "\x1b[0m";
+
     private static readonly object Sync = new();
     private static bool? _ansiEnabled;
     private static bool _progressLineActive;
@@ -75,12 +80,14 @@ public static class AnsiConsole
                 return;
 
             var filled = (int)(BarWidth * percent / 100.0 + 0.5);
-            var bar = new string('█', filled) + new string('░', BarWidth - filled);
-            var line = $"[{bar}] {percent}%";
+            // Bar fill #DB7093, remainder gray; percent gold (#FFD700).
+            var bar = $"{BarFill}{new string('█', filled)}\x1b[90m{new string('░', BarWidth - filled)}{Reset}";
+            var line = $"[{bar}] {Gold}{percent}%{Reset}";
             if (!string.IsNullOrEmpty(detail))
                 line += $" | {detail}";
 
-            Console.Write("\r" + line);
+            // \x1b[K erases the tail of a longer previous render (e.g. an old file name).
+            Console.Write("\r\x1b[K" + line);
             _progressLineActive = true;
             _lastProgressRenderMs = nowMs;
         }
