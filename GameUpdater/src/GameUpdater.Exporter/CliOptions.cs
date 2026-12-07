@@ -15,6 +15,8 @@ public sealed class CliOptions
 {
     public string Version { get; private set; } = string.Empty;
     public string Path { get; private set; } = string.Empty;
+    public string LauncherVersion { get; private set; } = string.Empty;
+    public string LauncherSha256 { get; private set; } = string.Empty;
     public string? ConfigPath { get; private set; }
     public bool UpdateWiki { get; private set; }
     public bool DryRun { get; private set; }
@@ -36,6 +38,12 @@ public sealed class CliOptions
                     break;
                 case "--path":
                     options.Path = NextValue(args, ref i, "--path");
+                    break;
+                case "--launcher-version":
+                    options.LauncherVersion = NextValue(args, ref i, "--launcher-version");
+                    break;
+                case "--launcher-sha256":
+                    options.LauncherSha256 = NextValue(args, ref i, "--launcher-sha256");
                     break;
                 case "--config":
                     options.ConfigPath = NextValue(args, ref i, "--config");
@@ -67,6 +75,17 @@ public sealed class CliOptions
             throw new UsageException(
                 $"Invalid version '{options.Version}' — expected a dotted number, e.g. 1.0.5.");
 
+        // Launcher self-update release: both flags together (written to the "launcher" section of version.json).
+        var hasLauncherVersion = !string.IsNullOrWhiteSpace(options.LauncherVersion);
+        var hasLauncherHash = !string.IsNullOrWhiteSpace(options.LauncherSha256);
+        if (hasLauncherVersion != hasLauncherHash)
+            throw new UsageException("--launcher-version and --launcher-sha256 must be passed together.");
+        if (hasLauncherVersion && !IsValidVersion(options.LauncherVersion))
+            throw new UsageException(
+                $"Invalid launcher version '{options.LauncherVersion}' — expected a dotted number, e.g. 1.0.5.");
+        if (hasLauncherHash && !Regex.IsMatch(options.LauncherSha256, "^[0-9a-fA-F]{64}$"))
+            throw new UsageException("Invalid --launcher-sha256: expected 64 hex characters.");
+
         // --version and --path are optional: the version may be entered interactively (the current
         // server version.json is shown first) and the build folder may come from "buildFolder" in
         // the config file.
@@ -96,8 +115,12 @@ public sealed class CliOptions
               --version <ver>     Version string, e.g. 1.0.5. If omitted: the current server
                                   version.json is shown and you are prompted for a version
                                   (Enter keeps the current one)
-              --path <dir>        Path to the build folder (or "buildFolder" in config; CLI wins)
-              --config <file>     Config file (default: ./exporter.json)
+               --path <dir>        Path to the build folder (or "buildFolder" in config; CLI wins)
+               --launcher-version <ver>  Launcher release for self-update, written to version.json
+                                         as "launcher": { version, sha256 }. Must be passed with
+                                         --launcher-sha256. Omit both to keep the old launcher.
+               --launcher-sha256 <hash>  SHA-256 (64 hex chars) of the uploaded launcher binary
+               --config <file>     Config file (default: ./exporter.json)
               --update-wiki       Update the wiki from "wikiFolder" in config (delta upload via
                                   wiki_manifest.json); without this flag the wiki is not touched
               --dry-run           Generate manifest locally, do not upload

@@ -194,6 +194,17 @@ internal static class Program
             MinLauncherVersion = config?.MinLauncherVersion ?? "1.0.0",
         };
 
+        // Optional launcher self-update release (see --launcher-version / --launcher-sha256).
+        if (!string.IsNullOrWhiteSpace(options.LauncherVersion))
+        {
+            versionInfo.Launcher = new LauncherRelease
+            {
+                Version = options.LauncherVersion,
+                Sha256 = options.LauncherSha256.ToLowerInvariant(),
+            };
+            AnsiConsole.Info($"Launcher release in version.json: v{options.LauncherVersion}");
+        }
+
         string manifestJson = JsonSerializer.Serialize(manifest, ExporterJsonContext.Default.Manifest);
         string versionJson = JsonSerializer.Serialize(versionInfo, ExporterJsonContext.Default.VersionInfo);
 

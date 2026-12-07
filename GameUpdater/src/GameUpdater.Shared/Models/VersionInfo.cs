@@ -15,4 +15,9 @@ public sealed class VersionInfo
 
     [JsonPropertyName("minLauncherVersion")]
     public string MinLauncherVersion { get; set; } = "1.0.0";
+
+    /// <summary>Newer launcher release for self-update (absent → no self-update offered).</summary>
+    [JsonPropertyName("launcher")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LauncherRelease? Launcher { get; set; }
 }

@@ -9,7 +9,7 @@ namespace GameUpdater.Launcher;
 
 internal static class Program
 {
-    private const string AppVersion = "1.0.1";
+    private const string AppVersion = "1.0.2";
 
     /// <summary>Mutable state shared between Main and RunAsync (async methods cannot use ref parameters).</summary>
     private sealed class RunContext
@@ -33,6 +33,10 @@ internal static class Program
         var context = new RunContext();
         try
         {
+            // Internal self-update mode: swap the binary and relaunch (see LauncherSelfUpdate).
+            if (args.Length > 0 && args[0] == LauncherSelfUpdate.ApplyFlag)
+                return await LauncherSelfUpdate.ApplyAsync(args[1..], cts.Token).ConfigureAwait(false);
+
             return await RunAsync(args, cts.Token, context).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -94,6 +98,22 @@ internal static class Program
         var versionInfo = await FetchJsonAsync<VersionInfo>(http, config.ServerUrl + "/version.json", ct)
             .ConfigureAwait(false);
         AnsiConsole.Info($"Remote version: {versionInfo.Version}");
+
+        // Self-update the launcher itself when a newer release is published on the server.
+        if (LauncherSelfUpdate.IsNewer(AppVersion, versionInfo.Launcher))
+        {
+            var exePath = LauncherSelfUpdate.GetSelfUpdateExePath();
+            if (exePath is null)
+                throw new InvalidOperationException(
+                    $"A newer launcher v{versionInfo.Launcher!.Version} is available, but self-update is " +
+                    "unavailable in this run mode. Download the new launcher manually.");
+
+            var relaunched = await LauncherSelfUpdate.UpdateAndRelaunchAsync(
+                    http, config.ServerUrl, exePath, versionInfo.Launcher!, args, ct)
+                .ConfigureAwait(false);
+            if (relaunched)
+                return 0; // the child swaps the binary and relaunches — this process exits now
+        }
 
         if (IsLauncherTooOld(AppVersion, versionInfo.MinLauncherVersion))
         {
@@ -166,6 +186,11 @@ internal static class Program
 
     private static int LaunchGame(LauncherConfig config, string gameFolder, bool noLaunch)
     {
+        // One-time bridge cleanup before any launch (see CrutchRemoval). Must run even with
+        // --no-launch so the next real start is clean; on failure it throws — starting the game
+        // now would just restart the bridge.
+        CrutchRemoval.TryRemove(gameFolder);
+
         if (noLaunch)
         {
             AnsiConsole.Info("--no-launch: skipping game start.");

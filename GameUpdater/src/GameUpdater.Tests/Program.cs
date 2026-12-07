@@ -17,6 +17,10 @@ internal static class Program
         await TestSortingAndUnixPathsAsync();
         await TestExtraFilesAsync();
         await TestMd5KnownVectorsAsync();
+        await TestSha256KnownVectorsAsync();
+        TestLauncherSelfUpdateVersionCheck();
+        TestBinarySwap();
+        TestCrutchRemoval();
         await TestManifestJsonShapeAsync();
         TestPathNormalizer();
         TestManifestDelta();
@@ -197,6 +201,114 @@ internal static class Program
         }
     }
 
+    private static async Task TestSha256KnownVectorsAsync()
+    {
+        Console.WriteLine("TestSha256KnownVectors:");
+        var root = MakeTempDir();
+        try
+        {
+            var emptyPath = Path.Combine(root, "empty.bin");
+            File.WriteAllBytes(emptyPath, Array.Empty<byte>());
+            TestAsserts.Equal(
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                await HashCalculator.ComputeSha256Async(emptyPath),
+                "SHA-256 of empty file");
+
+            var abcPath = Path.Combine(root, "abc.txt");
+            File.WriteAllBytes(abcPath, System.Text.Encoding.ASCII.GetBytes("abc"));
+            TestAsserts.Equal(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                await HashCalculator.ComputeSha256Async(abcPath),
+                "SHA-256 of 'abc'");
+
+            var hash = await HashCalculator.ComputeSha256Async(abcPath);
+            TestAsserts.Equal(64, hash.Length, "SHA-256 hex length is 64");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void TestLauncherSelfUpdateVersionCheck()
+    {
+        Console.WriteLine("TestLauncherSelfUpdateVersionCheck:");
+        // Fully qualified: GameUpdater.Launcher and GameUpdater.Exporter both define UsageException.
+        var newer = new LauncherRelease { Version = "1.0.2", Sha256 = "x" };
+        var same = new LauncherRelease { Version = "1.0.1", Sha256 = "x" };
+        var older = new LauncherRelease { Version = "1.0.0", Sha256 = "x" };
+        var garbage = new LauncherRelease { Version = "abc", Sha256 = "x" };
+
+        TestAsserts.True(GameUpdater.Launcher.LauncherSelfUpdate.IsNewer("1.0.1", newer),
+            "remote 1.0.2 > local 1.0.1 → update");
+        TestAsserts.True(!GameUpdater.Launcher.LauncherSelfUpdate.IsNewer("1.0.1", same),
+            "equal versions → no update");
+        TestAsserts.True(!GameUpdater.Launcher.LauncherSelfUpdate.IsNewer("1.0.1", older),
+            "remote older than local → no downgrade");
+        TestAsserts.True(!GameUpdater.Launcher.LauncherSelfUpdate.IsNewer("1.0.1", null),
+            "no launcher section → no update");
+        TestAsserts.True(!GameUpdater.Launcher.LauncherSelfUpdate.IsNewer("1.0.1", garbage),
+            "unparseable remote version → no update");
+    }
+
+    private static void TestBinarySwap()
+    {
+        Console.WriteLine("TestBinarySwap:");
+        var root = MakeTempDir();
+        try
+        {
+            var target = Path.Combine(root, "app.exe");
+            var incoming = Path.Combine(root, "app.new");
+            File.WriteAllText(target, "old binary");
+            File.WriteAllText(incoming, "new binary");
+
+            BinarySwap.Swap(target, incoming);
+
+            TestAsserts.Equal("new binary", File.ReadAllText(target), "swap replaces the target content");
+            TestAsserts.True(!File.Exists(target + ".old"), "backup removed after a successful swap");
+            TestAsserts.True(!File.Exists(incoming), "incoming file consumed by the swap");
+
+            // A second swap over an existing target works too (idempotent handover).
+            File.WriteAllText(incoming, "newer binary");
+            BinarySwap.Swap(target, incoming);
+            TestAsserts.Equal("newer binary", File.ReadAllText(target), "second swap succeeds");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void TestCrutchRemoval()
+    {
+        Console.WriteLine("TestCrutchRemoval:");
+        var root = MakeTempDir();
+        try
+        {
+            // gameFolder with the bridge at the root and the real game staged under real_game/.
+            WriteFile(root, "client.exe", "bridge");
+            WriteFile(root, "real_game/client.exe", "real game");
+            WriteFile(root, "real_game/data/level1.pak", "pak");
+            WriteFile(root, "real_game/runtime.dll", "dll");
+
+            TestAsserts.True(GameUpdater.Launcher.CrutchRemoval.TryRemove(root),
+                "staging dir present → removal runs");
+            TestAsserts.Equal("real game", File.ReadAllText(Path.Combine(root, "client.exe")),
+                "bridge executable replaced by the real one");
+            TestAsserts.Equal("pak", File.ReadAllText(Path.Combine(root, "data/level1.pak")),
+                "staged files moved into place");
+            TestAsserts.True(!Directory.Exists(Path.Combine(root, GameUpdater.Launcher.CrutchRemoval.StagingDirName)),
+                "staging dir deleted after removal");
+
+            TestAsserts.True(!GameUpdater.Launcher.CrutchRemoval.TryRemove(root),
+                "second call is a no-op (nothing staged)");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
     private static async Task TestManifestJsonShapeAsync()
     {
         Console.WriteLine("TestManifestJsonShape:");
@@ -230,6 +342,24 @@ internal static class Program
             TestAsserts.Equal("1.0.5", vdoc.RootElement.GetProperty("version").GetString(), "json: versionInfo.version");
             TestAsserts.Equal("1.0.0", vdoc.RootElement.GetProperty("minLauncherVersion").GetString(),
                 "json: versionInfo.minLauncherVersion default");
+
+            // The optional launcher self-update section round-trips when set.
+            var withLauncher = new VersionInfo
+            {
+                Version = "1.0.5",
+                BuildDate = "2026-10-13T12:00:00Z",
+                Launcher = new LauncherRelease { Version = "2.0.0", Sha256 = "AB".PadRight(64, '0') },
+            };
+            using var ldoc = JsonDocument.Parse(JsonSerializer.Serialize(withLauncher));
+            TestAsserts.Equal("2.0.0", ldoc.RootElement.GetProperty("launcher").GetProperty("version").GetString(),
+                "json: versionInfo.launcher.version");
+            TestAsserts.True(ldoc.RootElement.GetProperty("launcher").GetProperty("sha256").GetString()!.Length == 64,
+                "json: versionInfo.launcher.sha256 present");
+
+            // Absent by default (old servers / old exporter).
+            using var nodoc = JsonDocument.Parse(JsonSerializer.Serialize(versionInfo));
+            TestAsserts.True(!nodoc.RootElement.TryGetProperty("launcher", out _),
+                "json: launcher section omitted when not set");
         }
         finally
         {

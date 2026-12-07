@@ -7,12 +7,15 @@
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, -apple-system, sans-serif; background:#0f1216; color:#e8eaed; display:flex; min-height:100vh; margin:0; align-items:center; justify-content:center; padding:24px; box-sizing:border-box; }
-  .card { max-width:540px; text-align:center; }
+  .card { max-width:560px; text-align:center; }
   h1 { font-size:30px; margin:0 0 8px; }
   p { color:#9aa0a6; line-height:1.6; }
   a.btn { display:inline-block; margin-top:28px; padding:14px 36px; background:#4f8cff; color:#fff; text-decoration:none; border-radius:8px; font-weight:600; font-size:17px; }
   a.btn:hover { background:#3b76e8; }
   code { background:#1c2128; padding:2px 6px; border-radius:4px; color:#e8eaed; }
+  .update-box { margin-top:36px; padding:20px 24px; background:#151a21; border:1px solid #232a35; border-radius:10px; text-align:left; }
+  .update-box h2 { font-size:17px; margin:0 0 10px; color:#e8eaed; }
+  .update-box p { margin:8px 0; font-size:14.5px; }
 </style>
 </head>
 <body>
@@ -21,6 +24,13 @@
   <p>Скачайте лаунчер, распакуйте архив в любую папку и запустите <code>launcher.exe</code>.<br>
      При первом запуске лаунчер скачает игру (~380 МБ), далее будет обновлять её автоматически.</p>
   <a class="btn" href="/launcher-win-x64.zip">Скачать лаунчер (Windows x64)</a>
+
+  <div class="update-box">
+    <h2>Уже есть лаунчер?</h2>
+    <p>Ничего делать не нужно: при запуске игры лаунчер обновит себя автоматически.</p>
+    <p>Если по какой-то причине лаунчер не обновился — скачайте архив ещё раз и распакуйте его
+       поверх старой папки с лаунчером. Сама игра при этом не скачается заново, обновится только лаунчер.</p>
+  </div>
 </div>
 </body>
 </html>

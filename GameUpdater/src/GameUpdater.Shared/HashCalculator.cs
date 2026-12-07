@@ -31,4 +31,15 @@ public static class HashCalculator
             return Convert.ToHexString(hash).ToLowerInvariant();
         }
     }
+
+    /// <summary>
+    /// Computes the SHA-256 hash of a file (streaming, like MD5). Used to verify downloaded
+    /// launcher binaries. Returns a lowercase hex string (64 chars).
+    /// </summary>
+    public static async Task<string> ComputeSha256Async(string path, CancellationToken cancellationToken = default)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
 }
