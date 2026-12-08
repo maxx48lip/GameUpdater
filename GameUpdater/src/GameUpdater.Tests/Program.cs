@@ -20,7 +20,6 @@ internal static class Program
         await TestSha256KnownVectorsAsync();
         TestLauncherSelfUpdateVersionCheck();
         TestBinarySwap();
-        TestCrutchRemoval();
         await TestManifestJsonShapeAsync();
         TestPathNormalizer();
         TestManifestDelta();
@@ -272,6 +271,15 @@ internal static class Program
             File.WriteAllText(incoming, "newer binary");
             BinarySwap.Swap(target, incoming);
             TestAsserts.Equal("newer binary", File.ReadAllText(target), "second swap succeeds");
+
+            // Leftover backup cleanup: the updater child cannot delete its own image on Windows,
+            // so the next launcher start removes "<target>.old" instead.
+            File.WriteAllText(target + ".old", "stale backup");
+            BinarySwap.DeleteOldBackup(target);
+            TestAsserts.True(!File.Exists(target + ".old"), "DeleteOldBackup removes the stale backup");
+            TestAsserts.Equal("newer binary", File.ReadAllText(target), "target untouched by backup cleanup");
+
+            BinarySwap.DeleteOldBackup(target); // no backup present → no-op, must not throw
         }
         finally
         {
@@ -279,35 +287,6 @@ internal static class Program
         }
     }
 
-    private static void TestCrutchRemoval()
-    {
-        Console.WriteLine("TestCrutchRemoval:");
-        var root = MakeTempDir();
-        try
-        {
-            // gameFolder with the bridge at the root and the real game staged under real_game/.
-            WriteFile(root, "client.exe", "bridge");
-            WriteFile(root, "real_game/client.exe", "real game");
-            WriteFile(root, "real_game/data/level1.pak", "pak");
-            WriteFile(root, "real_game/runtime.dll", "dll");
-
-            TestAsserts.True(GameUpdater.Launcher.CrutchRemoval.TryRemove(root),
-                "staging dir present → removal runs");
-            TestAsserts.Equal("real game", File.ReadAllText(Path.Combine(root, "client.exe")),
-                "bridge executable replaced by the real one");
-            TestAsserts.Equal("pak", File.ReadAllText(Path.Combine(root, "data/level1.pak")),
-                "staged files moved into place");
-            TestAsserts.True(!Directory.Exists(Path.Combine(root, GameUpdater.Launcher.CrutchRemoval.StagingDirName)),
-                "staging dir deleted after removal");
-
-            TestAsserts.True(!GameUpdater.Launcher.CrutchRemoval.TryRemove(root),
-                "second call is a no-op (nothing staged)");
-        }
-        finally
-        {
-            Cleanup(root);
-        }
-    }
 
     private static async Task TestManifestJsonShapeAsync()
     {

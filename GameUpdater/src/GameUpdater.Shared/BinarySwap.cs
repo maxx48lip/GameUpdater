@@ -3,7 +3,7 @@ namespace GameUpdater.Shared;
 /// <summary>
 /// Replaces an executable file on disk with a new one, safely: the old binary is moved aside
 /// first and restored if anything goes wrong, so the target is never left without a working
-/// binary. Used by launcher self-update and by the one-time bridge (GameUpdater.Proxy).
+/// binary. Used by launcher self-update.
 /// </summary>
 public static class BinarySwap
 {
@@ -44,6 +44,13 @@ public static class BinarySwap
 
         DeleteQuietly(backup);
     }
+
+    /// <summary>
+    /// Deletes the leftover "&lt;target&gt;.old" backup from a previous swap, if any. Best effort: on
+    /// Windows the file cannot be deleted while another process still runs from it (the updater
+    /// child), so the caller may retry; failures are swallowed either way.
+    /// </summary>
+    public static void DeleteOldBackup(string targetPath) => DeleteQuietly(targetPath + ".old");
 
     private static void MoveWithRetry(string source, string destination)
     {

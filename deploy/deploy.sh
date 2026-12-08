@@ -13,9 +13,6 @@
 #     (без него регистрация Let's Encrypt идёт без контактного адреса)
 #   - exporter.json — скопируйте из exporter.example.json и заполните своими значениями
 #     (реальный файл с адресами в git не попадает, см. .gitignore)
-#   - CRUTCH=1 ./deploy.sh [version] — одноразовый деплой «моста»: прокси-приложение вместо
-#     client_prototype.exe + оригинальная игра в real_game/. Старые лаунчеры скачивают и
-#     запускают прокси, он обновляет сам лаунчер; новый лаунчер убирает мост при первом запуске.
 #
 # Шаги: настройка VPS (идемпотентно) → сборка лаунчера win-x64 → заливка
 # index.html + zip лаунчера → Exporter (files/ → manifest.json → version.json).
@@ -37,8 +34,6 @@ DOMAIN="${DOMAIN:?Set the DOMAIN env var or put it in .env (domain for HTTPS, e.
 VERSION=${1:-1.0.0}
 EMAIL=${EMAIL:-}      # опционально: контактный адрес Let's Encrypt
 NO_SSL=${NO_SSL:-0}   # 1 = plain HTTP (не рекомендуется; HTTPS — по умолчанию)
-CRUTCH=${CRUTCH:-0}   # 1 = одноразовый мост: прокси вместо client_prototype.exe + real_game/ (миграция старых лаунчеров)
-GAME_EXE="client_prototype.exe"
 
 [ -f exporter.json ] || { echo "exporter.json not found — copy exporter.example.json to exporter.json and fill in your values." >&2; exit 1; }
 
@@ -83,32 +78,6 @@ EOF
 
 (cd stage && rm -f ../launcher-win-x64.zip && zip -qr ../launcher-win-x64.zip launcher-win-x64)
 ls -lh launcher-win-x64.zip
-
-# --- 2b. Мост-прокси (только CRUTCH=1): одноразовая миграция старых лаунчеров ----
-if [ "$CRUTCH" = "1" ]; then
-    echo "== [2/4] Building bridge proxy win-x64"
-    PROXY_STAGE=stage/proxy-win-x64
-    mkdir -p "$PROXY_STAGE"
-    dotnet publish ../GameUpdater/src/GameUpdater.Proxy \
-        -c Release -r win-x64 --self-contained true --nologo \
-        -p:PublishSingleFile=true -p:DebugType=embedded -p:PublishTrimmed=true \
-        -o "$PROXY_STAGE"
-    mv "$PROXY_STAGE/GameUpdater.Proxy.exe" "$PROXY_STAGE/$GAME_EXE"
-
-    # Ставим мост в папку сборки на время экспорта: оригинальная игра уходит в real_game/,
-    # а $GAME_EXE на корне становится прокси. После экспорта папка сборки восстанавливается.
-    BUILD_DIR=$(python3 -c "import json; print(json.load(open('exporter.json'))['buildFolder'])")
-    [ -f "$BUILD_DIR/$GAME_EXE" ] || { echo "Build folder has no $GAME_EXE: $BUILD_DIR" >&2; exit 1; }
-    cp "$BUILD_DIR/$GAME_EXE" stage/original_$GAME_EXE.bak
-    rsync -a --exclude 'real_game' "$BUILD_DIR/" "$BUILD_DIR/real_game/"
-    cp "$PROXY_STAGE/$GAME_EXE" "$BUILD_DIR/$GAME_EXE"
-
-    restore_build() {
-        rm -rf "$BUILD_DIR/real_game"
-        mv "stage/original_$GAME_EXE.bak" "$BUILD_DIR/$GAME_EXE" 2>/dev/null || true
-    }
-    trap restore_build EXIT
-fi
 
 # --- 3. Заливка веб-ассетов (index.html + zip лаунчера + бинарник self-update) --
 echo "== [3/4] Uploading index.html and launcher"

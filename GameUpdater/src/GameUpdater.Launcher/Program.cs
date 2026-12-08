@@ -9,7 +9,7 @@ namespace GameUpdater.Launcher;
 
 internal static class Program
 {
-    private const string AppVersion = "1.0.2";
+    private const string AppVersion = "1.0.4";
 
     /// <summary>Mutable state shared between Main and RunAsync (async methods cannot use ref parameters).</summary>
     private sealed class RunContext
@@ -74,6 +74,20 @@ internal static class Program
         }
 
         AnsiConsole.Info($"Launcher v{AppVersion}");
+
+        // Remove a leftover backup from a previous self-update. The updater child cannot delete it
+        // on Windows while it still runs from the old image, so we do it here; retry briefly in
+        // case that child has not exited yet.
+        var selfExe = LauncherSelfUpdate.GetSelfUpdateExePath();
+        if (selfExe is not null)
+        {
+            for (var attempt = 0; attempt < 5 && File.Exists(selfExe + ".old"); attempt++)
+            {
+                BinarySwap.DeleteOldBackup(selfExe);
+                if (attempt < 4)
+                    await Task.Delay(200, ct);
+            }
+        }
 
         // ------------------------------------------------- config
         var configPath = options.ConfigPath ?? Path.Combine(AppContext.BaseDirectory, "launcher.json");
@@ -186,11 +200,6 @@ internal static class Program
 
     private static int LaunchGame(LauncherConfig config, string gameFolder, bool noLaunch)
     {
-        // One-time bridge cleanup before any launch (see CrutchRemoval). Must run even with
-        // --no-launch so the next real start is clean; on failure it throws — starting the game
-        // now would just restart the bridge.
-        CrutchRemoval.TryRemove(gameFolder);
-
         if (noLaunch)
         {
             AnsiConsole.Info("--no-launch: skipping game start.");
