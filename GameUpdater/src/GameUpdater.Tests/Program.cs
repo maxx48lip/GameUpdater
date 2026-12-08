@@ -493,6 +493,13 @@ internal static class Program
 
         var flags = CliOptions.Parse(new[] { "--update-wiki", "--dry-run" });
         TestAsserts.True(flags.UpdateWiki && flags.DryRun, "flags parsed without required args");
+
+        // BumpPatch: the patch+1 suggestion offered by the interactive version prompt.
+        TestAsserts.Equal("1.0.35", CliOptions.BumpPatch("1.0.34"), "BumpPatch: 1.0.34 → 1.0.35");
+        TestAsserts.Equal("1.2.10", CliOptions.BumpPatch("1.2.9"), "BumpPatch: 1.2.9 → 1.2.10 (no zero padding)");
+        TestAsserts.Equal("1.0.35-beta", CliOptions.BumpPatch("1.0.34-beta"), "BumpPatch: suffix preserved");
+        TestAsserts.True(CliOptions.BumpPatch("abc") is null, "BumpPatch: unparseable → null");
+        TestAsserts.True(CliOptions.BumpPatch("") is null, "BumpPatch: empty → null");
     }
 
     // ------------------------------------------------------------- helpers

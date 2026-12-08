@@ -102,6 +102,18 @@ public sealed class CliOptions
     public static bool IsValidVersion(string version) =>
         Regex.IsMatch(version, @"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$");
 
+    /// <summary>
+    /// Increments the patch component of a dotted version (1.0.34 → 1.0.35), preserving any
+    /// optional suffix ("-beta", ".rc1"). Returns null when the version cannot be parsed.
+    /// </summary>
+    public static string? BumpPatch(string version)
+    {
+        var match = Regex.Match(version, @"^(\d+)\.(\d+)\.(\d+)(.*)$");
+        if (!match.Success || !long.TryParse(match.Groups[3].Value, out var patch))
+            return null;
+        return $"{match.Groups[1].Value}.{match.Groups[2].Value}.{patch + 1}{match.Groups[4].Value}";
+    }
+
     public static void PrintUsage()
     {
         Console.WriteLine(
@@ -114,7 +126,7 @@ public sealed class CliOptions
             Options:
               --version <ver>     Version string, e.g. 1.0.5. If omitted: the current server
                                   version.json is shown and you are prompted for a version
-                                  (Enter keeps the current one)
+                                  (Enter uses patch+1 of the current one; Esc cancels)
                --path <dir>        Path to the build folder (or "buildFolder" in config; CLI wins)
                --launcher-version <ver>  Launcher release for self-update, written to version.json
                                          as "launcher": { version, sha256 }. Must be passed with

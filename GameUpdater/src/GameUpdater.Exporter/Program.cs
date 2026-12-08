@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using GameUpdater.Exporter;
 using GameUpdater.Shared;
@@ -279,8 +280,9 @@ internal static class Program
 
     /// <summary>
     /// Interactive version selection: shows the current server version.json (when reachable) and
-    /// prompts until a valid dotted version is entered. Enter without input keeps the current one;
-    /// a piped stdin line works too, so this stays scriptable.
+    /// prompts until a valid dotted version is entered. Enter without input uses patch+1 of the
+    /// current one (e.g. 1.0.34 → 1.0.35); Esc cancels the run on an interactive console; a piped
+    /// stdin line works too, so this stays scriptable.
     /// </summary>
     private static async Task<string> ResolveVersionAsync(ExporterConfig? config, CancellationToken ct)
     {
@@ -346,19 +348,30 @@ internal static class Program
             AnsiConsole.Info("SFTP config is not available — cannot show the current server version.");
         }
 
+        // Enter without input → patch+1 of the server's current version (1.0.34 → 1.0.35). If the
+        // current one cannot be bumped, fall back to keeping it unchanged.
+        string? suggested = CliOptions.BumpPatch(current);
+        if (current.Length > 0 && suggested is null)
+            AnsiConsole.Warn($"Cannot bump version '{current}' — Enter will keep it unchanged.");
+
+        // Key events (Esc) are only available on a real console; piped stdin keeps using ReadLine.
+        var interactive = !Console.IsInputRedirected;
+
         while (true)
         {
-            var suffix = current.Length > 0 ? $" [{current}]" : string.Empty;
+            var fallback = suggested ?? current;
+            AnsiConsole.Info(BuildPromptHint(fallback, interactive));
+            var suffix = fallback.Length > 0 ? $" [{fallback}]" : string.Empty;
             Console.Write($"Version to upload{suffix}: ");
-            var line = Console.ReadLine();
+            var line = ReadLineOrCancel(interactive, ct);
             if (line is null)
                 throw new UsageException("No version entered (stdin closed). Pass --version <ver> instead.");
 
             line = line.Trim().Trim('"');
             if (line.Length == 0)
             {
-                if (current.Length > 0)
-                    return current; // Enter → keep the server's current version
+                if (fallback.Length > 0)
+                    return fallback; // Enter → suggested patch+1 (or the current one when not bumpable)
                 AnsiConsole.Warn("Enter a version, e.g. 1.0.5.");
                 continue;
             }
@@ -371,6 +384,87 @@ internal static class Program
 
             return line;
         }
+    }
+
+    /// <summary>The hint line shown above the version prompt (Esc is only offered on a TTY).</summary>
+    private static string BuildPromptHint(string fallback, bool interactive)
+    {
+        var base_ = fallback.Length > 0
+            ? $"Press Enter to upload {fallback} or type a custom version"
+            : "Type a version (e.g. 1.0.5)";
+        return interactive ? $"{base_}, or press Esc to cancel." : base_ + ".";
+    }
+
+    /// <summary>
+    /// Reads one input line at the version prompt. On a real console (TTY) keys are read one by
+    /// one so that Esc cancels the run; redirected stdin (pipes/scripts) falls back to
+    /// Console.ReadLine, where key events are not available. Returns null when stdin closes.
+    /// </summary>
+    private static string? ReadLineOrCancel(bool interactive, CancellationToken ct)
+    {
+        if (!interactive)
+            return Console.ReadLine();
+
+        var input = new StringBuilder();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested(); // Ctrl+C during the prompt
+            var key = Console.ReadKey(intercept: true);
+            switch (key.Key)
+            {
+                case ConsoleKey.Escape:
+                    if (!ConsumeEscapeSequence())
+                    {
+                        Console.WriteLine(); // finish the prompt line before "Cancelled."
+                        throw new OperationCanceledException(ct); // bare Esc → cancel the run
+                    }
+                    break;
+                case ConsoleKey.Enter:
+                    return input.ToString();
+                case ConsoleKey.Backspace:
+                    if (input.Length > 0)
+                    {
+                        input.Remove(input.Length - 1, 1);
+                        Console.Write("\b \b"); // erase the echoed character
+                    }
+                    break;
+                default:
+                    if (!char.IsControl(key.KeyChar))
+                    {
+                        input.Append(key.KeyChar);
+                        Console.Write(key.KeyChar); // ReadKey(intercept: true) suppresses echo
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Terminals send arrow/function keys as an Escape followed by a short sequence (e.g. ESC [ A).
+    /// Waits briefly for the follow-up bytes and consumes such a sequence, returning true when one
+    /// was present; false means the user pressed a bare Esc.
+    /// </summary>
+    private static bool ConsumeEscapeSequence()
+    {
+        var deadline = Environment.TickCount64 + 50; // give the terminal a moment to flush the rest
+        while (!Console.KeyAvailable && Environment.TickCount64 < deadline)
+            Thread.Sleep(1);
+
+        if (!Console.KeyAvailable)
+            return false; // nothing followed → bare Esc
+
+        var next = Console.ReadKey(intercept: true);
+        if (next.KeyChar != '[' && next.KeyChar != 'O')
+            return false; // not a CSI/SS3 sequence — treat as a bare Esc
+
+        while (Console.KeyAvailable)
+        {
+            var k = Console.ReadKey(intercept: true);
+            if (k.KeyChar >= '@' && k.KeyChar <= '~')
+                break; // final byte of the sequence (ASCII 0x40..0x7E)
+        }
+
+        return true;
     }
 
     private static string FirstLine(string text)
