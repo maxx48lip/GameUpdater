@@ -1,4 +1,6 @@
-﻿using System.Text.Json;
+﻿using System.Diagnostics;
+using System.Text.Json;
+using System.Threading;
 using GameUpdater.Exporter;
 using GameUpdater.Shared;
 using GameUpdater.Shared.Models;
@@ -20,6 +22,8 @@ internal static class Program
         await TestSha256KnownVectorsAsync();
         TestLauncherSelfUpdateVersionCheck();
         TestBinarySwap();
+        TestLauncherConfig();
+        TestGameLauncherIsRunning();
         await TestManifestJsonShapeAsync();
         TestPathNormalizer();
         TestManifestDelta();
@@ -287,6 +291,79 @@ internal static class Program
         }
     }
 
+
+    private static void TestLauncherConfig()
+    {
+        Console.WriteLine("TestLauncherConfig:");
+        var root = MakeTempDir();
+        try
+        {
+            // All fields present → explicit values win, presence check passes.
+            WriteFile(root, "full.json", """
+                {
+                  "serverUrl": "https://files.example.com/",
+                  "gameFolder": "./game",
+                  "executable": "client_prototype.exe",
+                  "excludeFromDelete": ["local_version.json"],
+                  "closeLauncherWindowAfterGameLaunch": false,
+                  "checkGameLaunch": false
+                }
+                """);
+            var full = GameUpdater.Launcher.LauncherConfig.Load(Path.Combine(root, "full.json"));
+            TestAsserts.Equal("https://files.example.com", full.ServerUrl, "serverUrl trimmed of trailing slash");
+            TestAsserts.True(!full.CloseLauncherWindowAfterGameLaunch, "explicit closeLauncherWindowAfterGameLaunch=false is honored");
+            TestAsserts.True(!full.CheckGameLaunch, "explicit checkGameLaunch=false is honored");
+            TestAsserts.True(GameUpdater.Launcher.LauncherConfig.HasAllKnownFields(Path.Combine(root, "full.json")),
+                "all fields present → complete (no re-fetch)");
+
+            // Legacy file without the new fields → defaults are true, presence check fails.
+            WriteFile(root, "legacy.json", """
+                {
+                  "serverUrl": "https://files.example.com",
+                  "gameFolder": "./game",
+                  "executable": "client_prototype.exe",
+                  "excludeFromDelete": []
+                }
+                """);
+            var legacy = GameUpdater.Launcher.LauncherConfig.Load(Path.Combine(root, "legacy.json"));
+            TestAsserts.True(legacy.CloseLauncherWindowAfterGameLaunch, "missing closeLauncherWindowAfterGameLaunch defaults to true");
+            TestAsserts.True(legacy.CheckGameLaunch, "missing checkGameLaunch defaults to true");
+            TestAsserts.True(!GameUpdater.Launcher.LauncherConfig.HasAllKnownFields(Path.Combine(root, "legacy.json")),
+                "legacy file without new fields → incomplete (re-fetch on update)");
+
+            // Unreadable/invalid file → treated as incomplete.
+            WriteFile(root, "broken.json", "{ not json");
+            TestAsserts.True(!GameUpdater.Launcher.LauncherConfig.HasAllKnownFields(Path.Combine(root, "broken.json")),
+                "invalid JSON → incomplete");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static void TestGameLauncherIsRunning()
+    {
+        Console.WriteLine("TestGameLauncherIsRunning:");
+        // Spawn a helper with a short name (macOS truncates process names to 15 chars).
+        var startInfo = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd", "/c timeout /t 30") { UseShellExecute = false }
+            : new ProcessStartInfo("/bin/sleep", "30") { UseShellExecute = false };
+        using var sleeper = Process.Start(startInfo)!;
+        try
+        {
+            var name = OperatingSystem.IsWindows() ? "cmd" : "sleep";
+            for (var i = 0; i < 50 && !GameUpdater.Launcher.GameLauncher.IsRunning(name); i++)
+                Thread.Sleep(100); // wait until the process shows up in enumeration
+
+            TestAsserts.True(GameUpdater.Launcher.GameLauncher.IsRunning(name), "launched helper is detected as running");
+            TestAsserts.True(!GameUpdater.Launcher.GameLauncher.IsRunning("no_such_process_xyz_123"), "unknown process → not running");
+        }
+        finally
+        {
+            try { sleeper.Kill(); } catch { /* best effort */ }
+        }
+    }
 
     private static async Task TestManifestJsonShapeAsync()
     {

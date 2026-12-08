@@ -21,6 +21,14 @@ public sealed class LauncherConfig
     [JsonPropertyName("excludeFromDelete")]
     public List<string> ExcludeFromDelete { get; set; } = new();
 
+    /// <summary>true (default): close the window right after launching the game. false: keep it open until the game exits.</summary>
+    [JsonPropertyName("closeLauncherWindowAfterGameLaunch")]
+    public bool CloseLauncherWindowAfterGameLaunch { get; set; } = true;
+
+    /// <summary>true (default): do not launch when a process with the game executable's name is already running. false: allow multiple instances.</summary>
+    [JsonPropertyName("checkGameLaunch")]
+    public bool CheckGameLaunch { get; set; } = true;
+
     /// <summary>Loads and validates launcher.json.</summary>
     public static LauncherConfig Load(string path)
     {
@@ -65,4 +73,35 @@ public sealed class LauncherConfig
 
     /// <summary>gameFolder resolved to a full path (relative paths are relative to the current directory).</summary>
     public string ResolvedGameFolder => Path.GetFullPath(GameFolder);
+
+    /// <summary>
+    /// True when the file contains every known field. When false, the launcher re-fetches
+    /// launcher.json from the server on update so new parameters reach existing installs.
+    /// </summary>
+    public static bool HasAllKnownFields(string path)
+    {
+        try
+        {
+            var json = File.ReadAllText(path);
+            var presence = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.ConfigPresence);
+            return presence is not null && presence.IsComplete;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false; // unreadable/invalid → treat as incomplete so the launcher re-fetches it
+        }
+    }
+
+    public sealed class ConfigPresence
+    {
+        [JsonPropertyName("serverUrl")] public string? ServerUrl { get; set; }
+        [JsonPropertyName("gameFolder")] public string? GameFolder { get; set; }
+        [JsonPropertyName("executable")] public string? Executable { get; set; }
+        [JsonPropertyName("excludeFromDelete")] public List<string>? ExcludeFromDelete { get; set; }
+        [JsonPropertyName("closeLauncherWindowAfterGameLaunch")] public bool? CloseLauncherWindowAfterGameLaunch { get; set; }
+        [JsonPropertyName("checkGameLaunch")] public bool? CheckGameLaunch { get; set; }
+
+        public bool IsComplete => ServerUrl is not null && GameFolder is not null && Executable is not null
+            && ExcludeFromDelete is not null && CloseLauncherWindowAfterGameLaunch is not null && CheckGameLaunch is not null;
+    }
 }

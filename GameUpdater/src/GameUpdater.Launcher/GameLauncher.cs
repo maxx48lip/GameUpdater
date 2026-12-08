@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using GameUpdater.Shared;
@@ -32,6 +33,25 @@ public static class GameLauncher
             EnsureExecutableBit(full);
 
         return StartProcess(full, gameFolder);
+    }
+
+    /// <summary>True when a process with the given name (without extension) is currently running.</summary>
+    public static bool IsRunning(string processName)
+    {
+        try
+        {
+            foreach (var p in Process.GetProcessesByName(processName))
+            {
+                p.Dispose();
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            // cannot enumerate processes on this platform → assume not running
+        }
+
+        return false;
     }
 
     [SupportedOSPlatform("macos")]

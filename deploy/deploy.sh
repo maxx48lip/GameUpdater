@@ -72,7 +72,9 @@ cat > "$STAGE/launcher.json" <<EOF
   "serverUrl": "$SERVER_URL",
   "gameFolder": "./game",
   "executable": "client_prototype.exe",
-  "excludeFromDelete": ["local_version.json", "settings.json"]
+  "excludeFromDelete": ["local_version.json", "settings.json"],
+  "closeLauncherWindowAfterGameLaunch": true,
+  "checkGameLaunch": true
 }
 EOF
 
@@ -87,6 +89,8 @@ BATCH=$(mktemp "${TMPDIR:-/tmp}/gameup-web.XXXX")
 {
     echo "put index.html $WEB_ROOT/index.html"
     echo "put launcher-win-x64.zip $WEB_ROOT/launcher-win-x64.zip"
+    # launcher.json — лаунчер перезагружает его с сервера при обновлении, если в локальной копии нет всех полей.
+    echo "put $STAGE/launcher.json $WEB_ROOT/launcher.json"
     # Raw binary for launcher self-update: /launcher/<rid>/<exeName> (см. LauncherSelfUpdate).
     echo "put $STAGE/launcher.exe $WEB_ROOT/launcher/win-x64/launcher.exe"
 } > "$BATCH"

@@ -16,6 +16,7 @@ namespace GameUpdater.Launcher;
     AllowTrailingCommas = true,
     WriteIndented = true)]
 [JsonSerializable(typeof(LauncherConfig))]
+[JsonSerializable(typeof(LauncherConfig.ConfigPresence))]
 [JsonSerializable(typeof(LocalVersionFile))]
 [JsonSerializable(typeof(VersionInfo))]
 [JsonSerializable(typeof(Manifest))]

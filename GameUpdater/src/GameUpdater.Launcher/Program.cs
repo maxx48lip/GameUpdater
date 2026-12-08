@@ -9,7 +9,7 @@ namespace GameUpdater.Launcher;
 
 internal static class Program
 {
-    private const string AppVersion = "1.0.4";
+    private const string AppVersion = "1.0.6";
 
     /// <summary>Mutable state shared between Main and RunAsync (async methods cannot use ref parameters).</summary>
     private sealed class RunContext
@@ -22,6 +22,12 @@ internal static class Program
         // Consistent output regardless of host locale (decimal point, etc.).
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
+
+        // Window title: "<exe name> <version>", e.g. "launcher.exe 1.0.5".
+        var exeName = Environment.ProcessPath is null ? "launcher" : Path.GetFileName(Environment.ProcessPath);
+        if (string.Equals(exeName, "dotnet", StringComparison.OrdinalIgnoreCase))
+            exeName = "launcher";
+        Console.Title = $"{exeName} {AppVersion}";
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -104,6 +110,43 @@ internal static class Program
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 
+        // Refresh launcher.json from the server when the local copy lacks fields this version knows about.
+        // Runs on every start (cheap: a local parse; network only when incomplete). A user-supplied
+        // --config file is never touched.
+        if (options.ConfigPath is null && !LauncherConfig.HasAllKnownFields(configPath))
+        {
+            var url = config.ServerUrl + "/launcher.json";
+            try
+            {
+                var freshJson = await http.GetStringAsync(url, ct).ConfigureAwait(false);
+                var tmpPath = configPath + ".new";
+                File.WriteAllText(tmpPath, freshJson);
+                try
+                {
+                    // Full validation before touching the working local file.
+                    config = LauncherConfig.Load(tmpPath);
+                    File.Move(tmpPath, configPath, overwrite: true);
+                    gameFolder = config.ResolvedGameFolder;
+                    context.GameFolder = gameFolder;
+                    Directory.CreateDirectory(gameFolder);
+                    AnsiConsole.Ok("launcher.json updated from the server.");
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    try { File.Delete(tmpPath); } catch { /* best effort */ }
+                    AnsiConsole.Warn($"Remote launcher.json is invalid — keeping the local copy ({ex.Message}).");
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // Ctrl+C — propagate
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            {
+                AnsiConsole.Warn($"Cannot download launcher.json from {url} — continuing with the local copy.");
+            }
+        }
+
         // ------------------------------------------------- local version
         var localVersion = UpdateChecker.ReadLocalVersion(gameFolder);
         AnsiConsole.Info(localVersion is null ? "Local version: none" : $"Local version: {localVersion}");
@@ -139,7 +182,7 @@ internal static class Program
         if (UpdateChecker.IsUpToDate(localVersion, versionInfo.Version))
         {
             AnsiConsole.Info("Versions match — no update needed.");
-            return LaunchGame(config, gameFolder, options.NoLaunch);
+            return LaunchGame(config, gameFolder, options.NoLaunch, ct);
         }
 
         AnsiConsole.Info("Update required.");
@@ -195,10 +238,10 @@ internal static class Program
         UpdateChecker.WriteLocalVersion(gameFolder, versionInfo.Version);
         AnsiConsole.Ok($"Local version updated to {versionInfo.Version}");
 
-        return LaunchGame(config, gameFolder, options.NoLaunch);
+        return LaunchGame(config, gameFolder, options.NoLaunch, ct);
     }
 
-    private static int LaunchGame(LauncherConfig config, string gameFolder, bool noLaunch)
+    private static int LaunchGame(LauncherConfig config, string gameFolder, bool noLaunch, CancellationToken ct)
     {
         if (noLaunch)
         {
@@ -207,10 +250,23 @@ internal static class Program
         }
 
         // Server availability is checked by the client itself (it reads servers.json).
+        var processName = Path.GetFileNameWithoutExtension(Path.GetFileName(config.Executable));
+        if (config.CheckGameLaunch && GameLauncher.IsRunning(processName))
+        {
+            AnsiConsole.Info("The game is already running — not starting another instance.");
+            return 0;
+        }
+
         AnsiConsole.Info("Launching game...");
         try
         {
-            GameLauncher.Start(gameFolder, config.Executable);
+            var process = GameLauncher.Start(gameFolder, config.Executable);
+            if (!config.CloseLauncherWindowAfterGameLaunch)
+            {
+                // Keep the window open while the game runs; Ctrl+C still exits.
+                while (!process.WaitForExit(500))
+                    ct.ThrowIfCancellationRequested();
+            }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or InvalidOperationException or Win32Exception)
         {
