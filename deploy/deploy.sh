@@ -100,9 +100,8 @@ rm -f "$BATCH"
 
 # --- 4. Заливка сборки игры через Exporter --------------------------------------
 echo "== [4/4] Uploading game build v$VERSION (Exporter)"
-SFTP_PASSWORD="$SFTP_PASSWORD" dotnet run --project ../GameUpdater/src/GameUpdater.Exporter -c Release \
-    -- --version "$VERSION" --config exporter.json \
-       --launcher-version "$LAUNCHER_VERSION" --launcher-sha256 "$LAUNCHER_SHA256"
+SIMPLE_EXPORT_NO_CLEAR=1 ./simple-export.sh "$VERSION" -- \
+    --launcher-version "$LAUNCHER_VERSION" --launcher-sha256 "$LAUNCHER_SHA256"
 
 # --- Проверка --------------------------------------------------------------------
 echo "== Verify"
