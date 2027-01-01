@@ -3,8 +3,8 @@
 # setup-simple.sh — простая настройка VPS для GameUpdater (Debian 12 / Ubuntu 22+)
 #
 # В отличие от setup-vps.sh:
-#   - НЕ отключает парольную аутентификацию и НЕ создаёт отдельного пользователя
-#     exporter — заливка идёт по SFTP от root с паролем (sshpass на клиенте);
+#   - SSH/SFTP только по ключу: PasswordAuthentication no, PermitRootLogin
+#     prohibit-password; публичный ключ деплоя должен быть в authorized_keys ДО запуска.
 #   - Nginx работает напрямую на хосте (не в Docker), отдаёт /srv/gamefiles/www;
 #   - HTTPS через Let's Encrypt для $DOMAIN (webroot-режим, как в setup-vps.sh).
 #
@@ -66,6 +66,10 @@ server {
     listen [::]:80 default_server;
     server_name __DOMAIN__;
 
+    # Рейт-лимиты от флуда (зоны — в conf.d/rathole-monitoring.conf)
+    limit_req zone=req_limit burst=50 nodelay;
+    limit_conn conn_limit 32;
+
     root /srv/gamefiles/www;
     index index.html;
 
@@ -84,6 +88,10 @@ server {
     listen 80 default_server;
     listen [::]:80 default_server;
     server_name __DOMAIN__;
+
+    # Рейт-лимиты от флуда (зоны — в conf.d/rathole-monitoring.conf)
+    limit_req zone=req_limit burst=50 nodelay;
+    limit_conn conn_limit 32;
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/letsencrypt;
@@ -131,6 +139,23 @@ server {
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
 
+    # --- Защита от сканеров и флуда ---------------------------------------------
+    # Рейт-лимиты (зоны — в conf.d/rathole-monitoring.conf): страховка от флудов,
+    # которые могут триггерить анти-DDoS провайдера. Лимиты с запасом для легитимного
+    # использования: загрузчик игры делает несколько запросов при старте (покрывает burst),
+    # музыкальные клиенты — редкие API-вызовы + длинные стрим-соединения (1 соединение = 1 запрос).
+    limit_req zone=req_limit burst=50 nodelay;
+    limit_conn conn_limit 32;
+
+    # --- Эксплойт-пути, которых на сервере нет: закрываем соединение без ответа --
+    # Наблюдаемая атака: ASP.NET RCE "NEMESIIS" (path traversal через default.aspx) +
+    # типовые сканерские пути (WordPress, phpMyAdmin). 444 = close без ответа.
+    # Lookahead исключает наши приложения, чтобы не блокировать файлы с похожими именами
+    # в File Browser/Navidrome (/filebrowser/api/raw/<имя>).
+    location ~* ^/(?!navidrome|filebrowser|monitoring|files|api).*\.(aspx|asp)(?:$|[/?]) { return 444; }
+    location ~* ^/(?!navidrome|filebrowser|monitoring|files|api)(wp-|phpmyadmin|cgi-bin) { return 444; }
+    location = /.env { return 444; }
+
     # --- Производительность (малый VPS) ----------------------------------------
     sendfile on;
     tcp_nopush on;
@@ -163,6 +188,83 @@ server {
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
+    # --- Мониторинг Beszel через rathole-туннель (loopback :8091) --------------
+    # Rathole-сервер на этом VPS публикует beszel с локального сервера за NAT на
+    # 127.0.0.1:8091 (установка — ml_services/deploy-rathole.sh). Префикс срезается,
+    # как в nginx контейнера ml_services; upgrade-заголовки — из conf.d/rathole-monitoring.conf.
+    location = /monitoring { return 301 /monitoring/; }
+
+    location /monitoring/ {
+        proxy_pass http://127.0.0.1:8091/;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+    }
+
+    # --- Navidrome через rathole-туннель (loopback :8092) ----------------------
+    # В отличие от /monitoring/ префикс НЕ срезается: ND_BASEURL=/navidrome/, приложение
+    # само обслуживает подпуть. proxy_pass без URI передаёт исходный путь как есть.
+    location = /navidrome { return 301 /navidrome/; }
+
+    location /navidrome/ {
+        proxy_pass http://127.0.0.1:8092;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+        proxy_buffering off;   # стриминг аудио — без буферизации на диске VPS
+    }
+
+    # --- File Browser через rathole-туннель (loopback :8093) -------------------
+    # Префикс НЕ срезается: filebrowser работает с baseURL=/filebrowser (settings.json),
+    # приложение само обслуживает подпуть. client_max_body_size 0 — без лимита на загрузку
+    # музыкальных файлов. ВНИМАНИЕ: /files/ занят игровым сайтом, поэтому путь другой.
+    location = /filebrowser { return 301 /filebrowser/; }
+
+    location /filebrowser/ {
+        proxy_pass http://127.0.0.1:8093;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+        client_max_body_size 0;   # загрузка файлов любого размера (музыка)
+        proxy_buffering off;      # стриминг скачиваний — без буферизации на диске VPS
+    }
+
+    # --- Игровой API ml_services через rathole-туннель (loopback :8094) --------
+    # Гейтвей на локальном сервере за NAT (:9001, docker-compose.prod.yml) публикуется
+    # rathole на 127.0.0.1:8094 (установка — ml_services/deploy-rathole.sh). Префикс /api
+    # срезается: клиент ходит в https://$DOMAIN/api/auth/..., гейтвей видит /auth/...
+    # как при прямом подключении. X-Real-Ip/X-Forwarded-For — реальный IP игрока для
+    # журнала входов (см. clientIP в auth-service).
+    location = /api { return 301 /api/; }
+
+    # Swagger гейтвея наружу закрыт: loopback-guard в коде не срабатывает через цепочку
+    # rathole → LAN-nginx (последний хоп до гейтвея — docker-мост, не loopback), поэтому
+    # блокируем на краю. Длинный префикс имеет приоритет над /api/.
+    location /api/swagger { return 403; }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8094/;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-Ip \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+    }
+
     # --- Остальное (index.html, zip лаунчера): ревалидация при каждом запросе ---
     location / {
         add_header Cache-Control "no-cache";
@@ -176,6 +278,23 @@ nginx_ctl() { nginx -t && (systemctl reload nginx 2>/dev/null || systemctl resta
 log "Nginx site"
 ln -sf "$NGINX_SITE" "/etc/nginx/sites-enabled/$(basename "$NGINX_SITE")"
 rm -f /etc/nginx/sites-enabled/default   # не отдавать дефолтную страницу на :80
+
+# Upgrade-заголовки для location /monitoring/ (Beszel через rathole) + зоны рейт-лимита.
+# map и limit_*_zone могут жить только в http-контексте, а sites-available — server-контекст,
+# поэтому отдельный файл.
+cat > /etc/nginx/conf.d/rathole-monitoring.conf <<'EOF_MAP'
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# --- Рейт-лимиты (http-контекст) --------------------------------------------------
+# Зоны на IP клиента: устройства за одним NAT делят счётчик, поэтому лимиты с большим
+# запасом для легитимного использования (загрузчик игры, музыкальные клиенты). Это
+# страховка от флудов, которые могут триггерить анти-DDoS провайдера VPS.
+limit_req_zone $binary_remote_addr zone=req_limit:10m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=conn_limit:10m;
+EOF_MAP
 
 if [ "$NO_SSL" = "1" ]; then
     write_http_site
@@ -209,8 +328,8 @@ nginx_ctl
 # --- 4. SSH/SFTP -------------------------------------------------------------------
 log "SSH/SFTP"
 SSHD=/etc/ssh/sshd_config
-sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/' "$SSHD"
-sed -ri 's/^#?PermitRootLogin.*/PermitRootLogin yes/' "$SSHD"
+sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication no/' "$SSHD"
+sed -ri 's/^#?PermitRootLogin.*/PermitRootLogin prohibit-password/' "$SSHD"
 grep -Eq '^Subsystem[[:space:]]+sftp' "$SSHD" || echo 'Subsystem sftp internal-sftp' >> "$SSHD"
 sshd -t && (systemctl reload ssh 2>/dev/null || systemctl restart ssh)
 
@@ -236,4 +355,4 @@ else
     systemctl is-active certbot.timer >/dev/null 2>&1 || systemctl enable --now certbot.timer
     echo "Auto-renew: $(systemctl list-timers certbot.timer --no-pager --no-legend | head -1)"
 fi
-echo "SFTP     : root@<ip> — парольная аутентификация включена"
+echo "SFTP     : root@<ip> — только по ключу (authorized_keys)"

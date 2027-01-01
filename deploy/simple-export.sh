@@ -10,7 +10,8 @@
 #       ./simple-export.sh 1.2.3 -- --path /path/to/build --dry-run
 #
 # Настройки берутся из .env (шаблон — example.env); при отсутствии файла их можно
-# передать env-переменными: SFTP_PASSWORD='...' ./simple-export.sh [version]
+# передать env-переменными: VPS_HOST=... ./simple-export.sh [version]
+# SFTP — по ключу: путь к приватному ключу задаётся в exporter.json ("sftpKeyPath").
 # exporter.json — скопируйте из exporter.example.json и заполните своими значениями.
 # =============================================================================
 set -euo pipefail
@@ -41,5 +42,5 @@ ARGS=(--config exporter.json)
 [ -n "$VERSION" ] && ARGS+=(--version "$VERSION")
 
 echo "== Uploading game build ${VERSION:-(interactive)} (Exporter)"
-SFTP_PASSWORD="${SFTP_PASSWORD:-}" dotnet run --project ../GameUpdater/src/GameUpdater.Exporter -c Release \
+dotnet run --project ../GameUpdater/src/GameUpdater.Exporter -c Release \
     -- "${ARGS[@]}" ${EXTRA[@]+"${EXTRA[@]}"}
